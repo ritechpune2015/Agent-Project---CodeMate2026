@@ -2,6 +2,7 @@
 using CodeMate.Api.Agents;
 using CodeMate.Api.Configurations;
 using CodeMate.Api.Services;
+using CodeMate.Api.Tools;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenAI;
@@ -9,13 +10,21 @@ using OpenAI;
 var builder = WebApplication.CreateBuilder(args);
 
 // Aspire common service configuration
-builder
-    .AddServiceDefaults();
+//builder.AddServiceDefaults();
 
 // Register MVC controllers
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+
+builder.Services.AddSingleton<CodeAnalyzerTool>();
+
+builder.Services.AddSingleton<CodeFixTool>();
+
+builder.Services.AddSingleton<UnitTestGeneratorTool>();
+
+builder.Services.AddSingleton<SolutionReviewTool>();
+
 
 // Read OpenAI configuration.
 string apiKey =
@@ -37,10 +46,38 @@ IChatClient chatClient = new OpenAIClient(apiKey)
 
 builder.Services.AddSingleton<AIAgent>(serviceProvider =>
 {
+    
+    // Resolve tool instances from DI
+    var analyzer = serviceProvider
+        .GetRequiredService<CodeAnalyzerTool>();
+
+    var fixer = serviceProvider
+        .GetRequiredService<CodeFixTool>();
+
+    var testGenerator = serviceProvider
+        .GetRequiredService<UnitTestGeneratorTool>();
+
+    var reviewer = serviceProvider
+        .GetRequiredService<SolutionReviewTool>();
+
+    // Convert C# methods into AI function tools
+    var tools = new List<AITool>
+    {
+        AIFunctionFactory.Create(analyzer.AnalyzeCode),
+
+        AIFunctionFactory.Create(fixer.GenerateFix),
+
+        AIFunctionFactory.Create(testGenerator.GenerateUnitTests),
+
+        AIFunctionFactory.Create(reviewer.ReviewSolution)
+    };
+
+
     // Create CodeMate AI Agent
     var agent = chatClient.AsAIAgent(
         name: "CodeMate",
-        instructions: AgentInstructions.SystemPrompt);
+        instructions: AgentInstructions.SystemPrompt,
+        tools: tools);
     return agent;
 });
 
@@ -61,6 +98,11 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+
 app.UseSwagger();
 app.UseSwaggerUI();
 
@@ -68,6 +110,10 @@ app.UseCors("ReactFrontend");
 
 app.MapControllers();
 // Aspire health and diagnostic endpoints
-app.MapDefaultEndpoints();
+//app.MapDefaultEndpoints();
+
+// React SPA fallback
+app.MapFallbackToFile("index.html");
+
 
 app.Run();
